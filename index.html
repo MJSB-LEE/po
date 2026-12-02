@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AutoCount PO Audit</title>
-  <link rel="stylesheet" href="styles.css?v=5.2a">
+  <link rel="stylesheet" href="styles.css?v=5.3">
   <!-- SheetJS for Excel Exports -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
@@ -224,6 +224,12 @@
   <div class="controls-card pout-controls">
     <div class="sum-ctl">
       <label><b>GRN month</b></label> <span id="poDonePick" class="sum-mpick"></span>
+      <label style="margin-left:10px;"><b>Show by</b></label>
+      <select id="poDoneGroup" onchange="renderActiveTab()">
+        <option value="po">PO</option>
+        <option value="item">Item</option>
+        <option value="cred">Creditor</option>
+      </select>
       <button class="btn-small" onclick="poOpenAll('tab-po-completed', true)">Open all</button>
       <button class="btn-small" onclick="poOpenAll('tab-po-completed', false)">Close all</button>
     </div>
@@ -588,7 +594,7 @@
   <script>if(/github\.io$/.test(location.hostname))document.getElementById('authHome').style.display='inline-block';</script>
 
   <script src="portal-config.js?v=1" onerror="void 0"></script>
-  <script src="app.js?v=5.2a"></script>
-  <script>if (typeof APP_VERSION === "undefined" || APP_VERSION.indexOf("Version 5.2") !== 0) { document.addEventListener("DOMContentLoaded", function () { alert("app.js is an OLD version. Copy the new app.js into this folder (replace), then press Ctrl+F5."); }); }</script>
+  <script src="app.js?v=5.3"></script>
+  <script>if (typeof APP_VERSION === "undefined" || APP_VERSION.indexOf("Version 5.3") !== 0) { document.addEventListener("DOMContentLoaded", function () { alert("app.js is an OLD version. Copy the new app.js into this folder (replace), then press Ctrl+F5."); }); }</script>
 </body>
 </html>
