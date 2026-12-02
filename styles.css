@@ -1212,3 +1212,5 @@ select.user-co { padding: 3px 6px; border: 1px solid #cbd5e1; border-radius: 6px
 }
 
 @media screen { #tab-settings #userAdmin table td:last-child { min-width: 0; white-space: nowrap; } #tab-settings #userAdmin select.user-co { max-width: 150px; } }
+/* PO Completed: creditor / item folders inside a month folder */
+details.fold-sub { margin-left: 10px; }
