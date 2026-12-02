@@ -4929,9 +4929,29 @@ function renderPOCompleted() {
   let html = '', kpi = [];
   months.slice().reverse().forEach(m => {
     const D = done.filter(d => d.doneM === m);
-    D.forEach(d => { kpi.push(...d.lines); exp.push(withLoc({ 'Completed in': monApos(m, true), Type: d.kind === 'cancel' ? 'Cancelled (part or all)' : 'Fully received', 'PO issued': d.yymm === m ? 'This month' : 'Earlier month',
-      'PO No': d.docNo, 'PO Date': d.docDate, 'Creditor Code': d.code, 'Creditor Name': d.cred, 'Completed on': dateDMY(d.done), 'Days': daysBetween(d.iso, d.done), 'PO Value': Math.round(d.po * 100) / 100,
-      Received: Math.round(d.recv * 100) / 100, Cancelled: Math.round(d.cx * 100) / 100 }, d.loc)); });
+    const r2 = v => Math.round(v * 100) / 100, r4 = v => Math.round(v * 10000) / 10000;
+    const typ = d => d.kind === 'cancel' ? 'Cancelled (part or all)' : 'Fully received';
+    // Excel follows "Show by": PO = one row per PO, Creditor = one row per PO sorted by creditor, Item = one row per item line
+    const Ds = grp === 'cred' ? D.slice().sort((a, b) => String(a.cred).localeCompare(String(b.cred)) || a.iso.localeCompare(b.iso)) : D;
+    Ds.forEach(d => {
+      kpi.push(...d.lines);
+      if (grp === 'item') return;
+      const row = grp === 'cred'
+        ? { 'Completed in': monApos(m, true), 'Creditor Code': d.code, 'Creditor Name': d.cred, 'PO No': d.docNo, 'PO Date': d.docDate, Type: typ(d), 'PO issued': d.yymm === m ? 'This month' : 'Earlier month',
+            'Completed on': dateDMY(d.done), 'Days': daysBetween(d.iso, d.done), 'PO Value': r2(d.po), Received: r2(d.recv), Cancelled: r2(d.cx) }
+        : { 'Completed in': monApos(m, true), Type: typ(d), 'PO issued': d.yymm === m ? 'This month' : 'Earlier month',
+            'PO No': d.docNo, 'PO Date': d.docDate, 'Creditor Code': d.code, 'Creditor Name': d.cred, 'Completed on': dateDMY(d.done), 'Days': daysBetween(d.iso, d.done), 'PO Value': r2(d.po),
+            Received: r2(d.recv), Cancelled: r2(d.cx) };
+      exp.push(withLoc(row, d.loc));
+    });
+    if (grp === 'item') {
+      const L = [];
+      D.forEach(d => d.info.forEach(x => L.push(Object.assign({ d }, x))));
+      L.sort((a, b) => String(a.p.itemCode).localeCompare(String(b.p.itemCode)) || a.d.done.localeCompare(b.d.done));
+      L.forEach(x => exp.push(withLoc({ 'Completed in': monApos(m, true), 'Item Code': x.p.itemCode, Description: x.p.description, 'PO No': x.d.docNo, 'PO Date': x.d.docDate,
+        'Creditor Code': x.d.code, 'Creditor Name': x.d.cred, Type: typ(x.d), 'Completed on': dateDMY(x.d.done), 'PO Qty': x.p.qty, 'Received Qty': r4(x.gotQ), 'Cancelled Qty': r4(x.cxQ),
+        'Unit Price': r4(x.p.unitCost), 'Received (RM)': r2(x.recv), 'Cancelled (RM)': r2(x.cxV) }, x.d.loc)));
+    }
     const leaf = (L, title) => L.length ? folderHtml('fold-leaf', title, foldStats(L.length, 'POs', L.reduce((a, d) => a + d.recv, 0), 'done'), () => doneGroupHtml(L, grp), true) : '';
     const F = D.filter(d => d.kind === 'full'), C = D.filter(d => d.kind === 'cancel');
     const inner = leaf(F.filter(d => d.yymm === m), `📁 POs issued this month (${monApos(m)})`) + leaf(F.filter(d => d.yymm !== m), '📁 POs from earlier months') +
@@ -5596,15 +5616,30 @@ function renderBackupCard() {
       <button class="btn bk-orange" onclick="if(!document.getElementById('bkPwOpen').value)return alert('Type the backup password first.');document.getElementById('bkFile').click()">⬆ Choose backup file…</button></div>
     <div class="bk-box"><h4>📊 Export data to Excel</h4><p>Raw PO, GRN and Cancelled PO lines of one company, for your own checking. Read-only — cannot be imported back.</p>
       <label>Company</label><select id="bkXCo" onchange="renderBackupMonths()">${has ? bkCompanyOptions(false) : '<option>(no data yet)</option>'}</select>
-      <label>Months</label><select id="bkXMon"><option value="ALL">All months</option>${ms.slice().reverse().map(m => `<option value="${m}">${monApos(m, true)}</option>`).join('')}</select>
-      <button class="btn btn-excel" onclick="exportRawExcel()" ${has ? '' : 'disabled'}>📊 Export Excel</button></div>
+      <label>Months <span class="muted" style="font-weight:500">(tick one or several)</span></label><span id="bkXPick" class="sum-mpick bk-mpick"></span>
+      <div class="bk-btns"><button class="btn btn-excel" onclick="exportRawExcel()" ${has ? '' : 'disabled'}>📊 Export Excel</button>
+      <button class="btn btn-print" onclick="exportACTemplate()" ${has ? '' : 'disabled'} title="All PO lines of the month (completed, partly received, outstanding, cancelled) in the AutoCount Purchase Order template, plus a Status sheet">📤 AutoCount PO template</button></div></div>
   </div>
   <div class="bk-last ${last ? '' : 'none'}">${last ? `✓ Last backup downloaded on this PC: <b>${esc(last.at)}</b> by <b>${esc(last.by)}</b> (${esc(last.scope)})` : 'No backup downloaded on this PC yet. Tip: download one every month after uploading.'}</div>`;
+  if (has) renderBkMonths();
 }
-function renderBackupMonths() {
-  const k = document.getElementById('bkXCo').value, co = db.companies[k]; if (!co) return;
-  document.getElementById('bkXMon').innerHTML = '<option value="ALL">All months</option>' + bkMonths(co).reverse().map(m => `<option value="${m}">${monApos(m, true)}</option>`).join('');
+
+function renderBackupMonths() { monthPicks.bkXPick = new Set(); renderBkMonths(); }
+function renderBkMonths() {
+  const sel = document.getElementById('bkXCo'), co = sel && db.companies[sel.value]; if (!co) return;
+  const ms = bkMonths(co); monthPicks['bkXPick:all'] = ms;
+  renderMonthPicker('bkXPick', ms, 'toggleBkMonth');
 }
+function toggleBkMonth(boxId, m, ev) {
+  if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+  const set = monthPicks[boxId] || (monthPicks[boxId] = new Set());
+  if (m === 'LATEST') set.clear();
+  else if (m === 'ALL') { set.clear(); (monthPicks[boxId + ':all'] || []).forEach(x => set.add(x)); }
+  else if (set.has(m)) set.delete(m); else set.add(m);
+  renderBkMonths();
+}
+function bkPicked() { return [...(monthPicks.bkXPick || [])].sort(); }
+function bkPickedLabel(ms) { return !ms.length ? 'none' : ms.length === 1 ? monApos(ms[0], true).replace(/[^A-Za-z0-9]+/g, '') : (monApos(ms[0], true) + '-' + monApos(ms[ms.length - 1], true)).replace(/[^A-Za-z0-9-]+/g, ''); }
 async function downloadBackup() {
   if (!currentUser || !currentUser.admin) return alert('Only the admin can download a backup.');
   const pw = document.getElementById('bkPw').value, pw2 = document.getElementById('bkPw2').value;
@@ -5681,16 +5716,56 @@ async function openBackupFile(ev) {
   document.getElementById('bkPwOpen').value = '';
   showToast(`Restored ${pick.length} compan${pick.length === 1 ? 'y' : 'ies'}. Click 💾 Save to Cloud so everyone sees it.`);
 }
+// ---- AutoCount Purchase Order template (same 84 columns as the AutoCount PO export / import) ----
+const AC_PO_COLS = ["DocNo", "DocDate", "CreditorCode", "CreditorName", "Ref", "Description", "DisplayTerm", "PurchaseAgent", "InvAddr1", "InvAddr2", "InvAddr3", "InvAddr4", "Phone1", "Fax1", "Attention", "BranchCode", "DeliverAddr1", "DeliverAddr2", "DeliverAddr3", "DeliverAddr4", "DeliverPhone1", "DeliverFax1", "DeliverContact", "Footer1Param", "Footer1Amt", "Footer1TaxType", "Footer2Param", "Footer2Amt", "Footer2TaxType", "Footer3Param", "Footer3Amt", "Footer3TaxType", "CurrencyCode", "CurrencyRate", "Tax", "Transferable", "Note", "Remark1", "Remark2", "Remark3", "Remark4", "Cancelled", "RefDocNo", "ShipVia", "ShipInfo", "PurchaseLocation", "Footer1Tax", "Footer2Tax", "Footer3Tax", "ToTaxCurrencyRate", "CalcDiscountOnUnitPrice", "InclusiveTax", "Footer1TaxRate", "Footer2TaxRate", "Footer3TaxRate", "RoundingMethod", "IsRoundAdj", "Numbering", "ItemCode", "Location", "DetailDescription", "FurtherDescription", "ProjNo", "DeptNo", "UOM", "UserUOM", "Qty", "FOCQty", "UnitPrice", "Discount", "DiscountAmt", "TaxType", "SubTotal", "DetailTransferable", "PrintOut", "CalcByPercent", "AddToSubTotal", "EstimatedDeliveryDate", "BatchNo", "DeliveryDate", "TaxableAmt", "TaxAdjustment", "TaxRate", "LocalTaxAdjustment"];
+function acTemplateRows(ms) {
+  const mset = new Set(ms), inM = iso => iso && mset.has(isoToYYMM(iso));
+  const s = allocateAsOf('9999-12-31');
+  const L = rawPOList.filter(p => inM(p.iso)).slice().sort((a, b) => a.iso.localeCompare(b.iso) || a.docNo.localeCompare(b.docNo));
+  const dt = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+  const main = [AC_PO_COLS], status = [['DocNo', 'DocDate', 'CreditorCode', 'CreditorName', 'ItemCode', 'Location', 'Description', 'Qty', 'UnitPrice', 'SubTotal',
+    'Received Qty', 'Cancelled Qty', 'Balance Qty', 'Balance (RM)', 'Status', 'Last GRN Date', 'Cancelled On']];
+  L.forEach(p => {
+    const v = {}, got = Math.min(s.got[p.id] || 0, p.qty), c = cancelOf(p);
+    const cxQ = c ? (c.qty ? Math.min(c.qty, p.qty - got) : Math.max(0, p.qty - got)) : 0, bal = Math.max(0, p.qty - got - cxQ);
+    Object.assign(v, { DocNo: p.docNo, DocDate: dt(p.iso), CreditorCode: p.creditorCode, CreditorName: p.creditorName, CurrencyCode: 'MYR', CurrencyRate: 1,
+      ItemCode: p.itemCode, Location: p.loc, DetailDescription: p.description, Qty: p.qty, UnitPrice: p.unitPrice, Discount: p.disc || null, SubTotal: Math.round(p.lineSubTotal * 100) / 100 });
+    main.push(AC_PO_COLS.map(h => v[h] == null || v[h] === '' ? null : v[h]));
+    const st = bal <= 0.00001 ? (cxQ > 0 ? (got > 0 ? 'Completed (part cancelled)' : 'Cancelled') : 'Completed') : got > 0 ? 'Partly received' : 'Not received';
+    status.push([p.docNo, dt(p.iso), p.creditorCode, p.creditorName, p.itemCode, p.loc, p.description, p.qty, p.unitPrice, Math.round(p.lineSubTotal * 100) / 100,
+      Math.round(got * 10000) / 10000, Math.round(cxQ * 10000) / 10000, Math.round(bal * 10000) / 10000, Math.round(bal * p.unitCost * 100) / 100, st,
+      s.lastGrn[p.id] ? dt(s.lastGrn[p.id]) : null, c ? dt(c.date) : null]);
+  });
+  return { main, status };
+}
+function exportACTemplate() {
+  if (typeof XLSX === 'undefined') return alert('Excel library did not load. Check your internet connection and refresh the page.');
+  const k = document.getElementById('bkXCo').value, ms = bkPicked();
+  if (!db.companies[k]) return;
+  if (!ms.length) return alert('Tick at least one month.');
+  if (k !== db.current) switchCompany(k);
+  const { main, status } = acTemplateRows(ms);
+  if (main.length < 2) return alert('No PO lines for these months (by PO date).');
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(main, { cellDates: true, dateNF: 'dd/mm/yyyy' });
+  XLSX.utils.book_append_sheet(wb, ws, 'PurchaseOrder');
+  const ws2 = XLSX.utils.aoa_to_sheet(status, { cellDates: true, dateNF: 'dd/mm/yyyy' });
+  ws2['!cols'] = status[0].map((c, i) => ({ wch: [12, 11, 11, 34, 11, 10, 40][i] || 13 }));
+  XLSX.utils.book_append_sheet(wb, ws2, 'Status');
+  const co = companyDisplay(k).replace(/^(\w)\w*\s+(\w)\w*.*/, '$1$2').toUpperCase();
+  XLSX.writeFile(wb, `${co}_PurchaseOrder_${bkPickedLabel(ms)}.xlsx`, { cellDates: true });
+}
 function exportRawExcel() {
   if (typeof XLSX === 'undefined') return alert('Excel library did not load. Check your internet connection and refresh the page.');
-  const k = document.getElementById('bkXCo').value, co = db.companies[k], mon = document.getElementById('bkXMon').value;
+  const k = document.getElementById('bkXCo').value, co = db.companies[k], ms = bkPicked(), mset = new Set(ms);
   if (!co) return;
-  const inM = iso => mon === 'ALL' || (iso && isoToYYMM(iso) === mon);
+  if (!ms.length) return alert('Tick at least one month.');
+  const inM = iso => iso && mset.has(isoToYYMM(iso));
   const r2 = n => Math.round((+n || 0) * 100) / 100;
   const po = co.po.filter(p => inM(p.iso)).map(p => ({ 'PO No': p.docNo, 'PO Date': p.docDate, 'Creditor Code': p.creditorCode, 'Creditor Name': p.creditorName, 'Item Code': p.itemCode, 'Description': p.description, 'Location': p.loc, 'Qty': +p.qty || 0, 'Unit Price': +p.unitPrice || 0, 'Discount': p.disc || '', 'Sub Total (RM)': r2(p.lineSubTotal) }));
   const grn = co.grn.filter(g => inM(g.grnIso)).map(g => ({ 'GRN No': g.grnNo, 'GRN Date': g.grnDate, 'PO No': g.poNo || '', 'PO Date': g.poDate || '', 'Creditor Code': g.creditorCode, 'Creditor Name': g.creditorName, 'Item Code': g.itemCode, 'Description': g.description, 'Location': g.loc, 'Qty': +g.qty || 0, 'Unit Price': +g.unitPrice || 0, 'Sub Total (RM)': r2(g.subTotal) }));
   const cx = (co.cxLines || []).filter(x => inM(x.iso)).map(x => ({ 'Cancel Doc': x.doc, 'Cancel Date': x.date, 'PO No': x.poNo, 'Creditor Code': x.creditorCode, 'Creditor Name': x.creditorName, 'Item Code': x.itemCode, 'Description': x.description, 'Location': x.loc, 'Qty': +x.qty || 0, 'Unit Price': +x.unitPrice || 0, 'Amount (RM)': r2(x.amt) }));
-  if (!po.length && !grn.length && !cx.length) return alert('No lines for this month.');
+  if (!po.length && !grn.length && !cx.length) return alert('No lines for these months.');
   const wb = XLSX.utils.book_new();
   [['PO lines', po], ['GRN lines', grn], ['Cancelled PO', cx]].forEach(([n, rows]) => {
     if (!rows.length) return;
@@ -5698,7 +5773,7 @@ function exportRawExcel() {
     ws['!cols'] = Object.keys(rows[0]).map(c => ({ wch: Math.min(50, Math.max(c.length, ...rows.slice(0, 300).map(r => String(r[c] == null ? '' : r[c]).length)) + 2) }));
     XLSX.utils.book_append_sheet(wb, ws, n);
   });
-  XLSX.writeFile(wb, `PO-Portal-Data_${companyDisplay(k).replace(/[^A-Za-z0-9]+/g, '_').slice(0, 30)}_${mon === 'ALL' ? 'all-months' : monApos(mon, true).replace(/[^A-Za-z0-9]+/g, '')}.xlsx`);
+  XLSX.writeFile(wb, `PO-Portal-Data_${companyDisplay(k).replace(/[^A-Za-z0-9]+/g, '_').slice(0, 30)}_${bkPickedLabel(ms)}.xlsx`);
 }
 
 // ----------------------------------------------------
