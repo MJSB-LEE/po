@@ -6,7 +6,7 @@
 // for location descriptions.
 // ====================================================
 
-const APP_VERSION = 'Version 5.2 · 19/11/2026';
+const APP_VERSION = 'Version 5.3 · 02/12/2026';
 let rawPOList = [];     // one entry per PO line  (has .loc = location code)
 let rawGRNList = [];    // one entry per GRN line (has .loc = location code)
 let dataVersion = 0;    // bumps whenever data changes (for pickers)
@@ -4909,14 +4909,17 @@ function renderPOCompleted() {
   rawPOList.forEach(p => {
     if (!locAllowed(p.loc) || !poMatchesSearch(p, q) || !p.iso || p.iso < from || p.iso > asAt) return;
     const k = up(p.docNo) + '|' + p.loc;
-    const d = docs[k] || (docs[k] = { docNo: p.docNo, docDate: p.docDate, iso: p.iso, yymm: p.yymm, loc: p.loc, cred: p.creditorName, code: p.creditorCode, lines: [], po: 0, recv: 0, cx: 0, open: false, last: '', cxDate: '' });
+    const d = docs[k] || (docs[k] = { docNo: p.docNo, docDate: p.docDate, iso: p.iso, yymm: p.yymm, loc: p.loc, cred: p.creditorName, code: p.creditorCode, lines: [], info: [], po: 0, recv: 0, cx: 0, open: false, last: '', cxDate: '' });
     d.lines.push(p); d.po += p.lineSubTotal;
+    const gotQ = Math.min(s.got[p.id], p.qty), c0 = cancelOf(p);
+    d.info.push({ p, gotQ, recv: gotQ * p.unitCost, cxQ: c0 && c0.date <= asAt ? Math.max(0, p.qty - gotQ) : 0, cxV: c0 && c0.date <= asAt ? cancelledValue(p) : 0 });
     const c = cancelOf(p);
     if (balAt(p, s, asAt) > 0.005) d.open = true;
     d.recv += Math.min(s.got[p.id], p.qty) * p.unitCost;
     if (s.lastGrn[p.id] > d.last) d.last = s.lastGrn[p.id];
     if (c && c.date <= asAt) { d.cx += cancelledValue(p); if (c.date > d.cxDate) d.cxDate = c.date; }
   });
+  const grp = (document.getElementById('poDoneGroup') || {}).value || 'po';
   const done = Object.values(docs).filter(d => !d.open);
   done.forEach(d => { d.done = d.last > d.cxDate ? d.last : d.cxDate; d.doneM = d.done ? isoToYYMM(d.done) : ''; d.kind = d.cx > 0.005 ? 'cancel' : 'full'; });
   const all = [...new Set(done.map(d => d.doneM).filter(Boolean))].sort();
@@ -4929,10 +4932,10 @@ function renderPOCompleted() {
     D.forEach(d => { kpi.push(...d.lines); exp.push(withLoc({ 'Completed in': monApos(m, true), Type: d.kind === 'cancel' ? 'Cancelled (part or all)' : 'Fully received', 'PO issued': d.yymm === m ? 'This month' : 'Earlier month',
       'PO No': d.docNo, 'PO Date': d.docDate, 'Creditor Code': d.code, 'Creditor Name': d.cred, 'Completed on': dateDMY(d.done), 'Days': daysBetween(d.iso, d.done), 'PO Value': Math.round(d.po * 100) / 100,
       Received: Math.round(d.recv * 100) / 100, Cancelled: Math.round(d.cx * 100) / 100 }, d.loc)); });
-    const leaf = (L, title) => L.length ? folderHtml('fold-leaf', title, foldStats(L.length, 'POs', L.reduce((a, d) => a + d.recv, 0), 'done'), () => doneLeafHtml(L), true) : '';
+    const leaf = (L, title) => L.length ? folderHtml('fold-leaf', title, foldStats(L.length, 'POs', L.reduce((a, d) => a + d.recv, 0), 'done'), () => doneGroupHtml(L, grp), true) : '';
     const F = D.filter(d => d.kind === 'full'), C = D.filter(d => d.kind === 'cancel');
     const inner = leaf(F.filter(d => d.yymm === m), `📁 POs issued this month (${monApos(m)})`) + leaf(F.filter(d => d.yymm !== m), '📁 POs from earlier months') +
-      (C.length ? folderHtml('fold-leaf st-cancel', '📁 Cancelled (part or all)', `<span class="fs-n">${C.length} POs</span><span class="fs-amt">${rm(C.reduce((a, d) => a + d.cx, 0))}</span>`, () => doneLeafHtml(C), true) : '');
+      (C.length ? folderHtml('fold-leaf st-cancel', '📁 Cancelled (part or all)', `<span class="fs-n">${C.length} POs</span><span class="fs-amt">${rm(C.reduce((a, d) => a + d.cx, 0))}</span>`, () => doneGroupHtml(C, grp), true) : '');
     html += folderHtml('fold-month', `<b>Completed in ${monApos(m, true).toUpperCase()}</b>`, foldStats(D.length, 'POs', D.reduce((a, d) => a + d.recv, 0), 'done'), inner || '<div class="empty-state">None.</div>', false);
   });
   body.innerHTML = html || '<div class="empty-state">No completed POs for these filters.</div>';
@@ -4940,9 +4943,35 @@ function renderPOCompleted() {
   updateKPIs(kpi);
   exportStore.poDoneTable = { summary: exp, detail: null };
 }
-function doneLeafHtml(L) {
-  return `<table class="sub-item-table done-table"><thead><tr><th>PO No.</th><th>PO Date</th><th>Creditor</th><th>Completed on</th><th class="text-right">Days</th><th class="text-right">PO Value (RM)</th><th class="text-right">Received (RM)</th><th class="text-right">Cancelled (RM)</th></tr></thead><tbody>` +
-    L.slice().sort((a, b) => a.done.localeCompare(b.done) || a.docNo.localeCompare(b.docNo)).map(d => `<tr><td>${poLink(d.docNo, d.loc)}${locTag(d.loc)}</td><td>${esc(d.docDate)}</td><td>${esc(d.cred)}</td>
+// PO Completed, shown by PO (table of POs), by Creditor (a folder per creditor) or by Item (a folder per item code)
+function doneGroupHtml(L, grp) {
+  if (grp === 'cred') {
+    const G = {};
+    L.forEach(d => { const k = d.code || up(d.cred); (G[k] = G[k] || []).push(d); });
+    return Object.keys(G).sort((a, b) => G[b].reduce((s, d) => s + d.recv, 0) - G[a].reduce((s, d) => s + d.recv, 0)).map(k => {
+      const D = G[k], f = D[0];
+      return folderHtml('fold-leaf fold-sub', `<b><span class="wrap">${esc(f.cred)}</span></b> <span class="muted">${esc(f.code || '')}</span>`,
+        foldStats(D.length, D.length > 1 ? 'POs' : 'PO', D.reduce((s, d) => s + d.recv, 0), 'done'), doneLeafHtml(D, true), false);
+    }).join('');
+  }
+  if (grp === 'item') {
+    const G = {};
+    L.forEach(d => d.info.forEach(x => { const k = up(x.p.itemCode) || '-'; (G[k] = G[k] || []).push(Object.assign({ d }, x)); }));
+    return Object.keys(G).sort((a, b) => G[b].reduce((s, r) => s + r.recv, 0) - G[a].reduce((s, r) => s + r.recv, 0)).map(k => {
+      const R0 = G[k], f = R0[0].p, nPO = new Set(R0.map(r => up(r.d.docNo))).size;
+      return folderHtml('fold-leaf fold-sub', `<b>${esc(f.itemCode)}</b> <span class="wrap">${esc(f.description)}</span> <span class="muted small-text">${nPO} PO${nPO > 1 ? 's' : ''} · qty ${qtyFmt(R0.reduce((s, r) => s + r.gotQ, 0))}</span>`,
+        foldStats(R0.length, R0.length > 1 ? 'lines' : 'line', R0.reduce((s, r) => s + r.recv, 0), 'done'),
+        `<table class="sub-item-table done-table"><thead><tr><th>PO No.</th><th>PO Date</th><th>Creditor</th><th>Completed on</th><th class="text-right">PO Qty</th><th class="text-right">Received</th><th class="text-right">Cancelled</th><th class="text-right">Unit Price</th><th class="text-right">Received (RM)</th></tr></thead><tbody>` +
+        R0.slice().sort((a, b) => a.d.done.localeCompare(b.d.done)).map(r => `<tr><td>${poLink(r.d.docNo, r.d.loc)}${locTag(r.d.loc)}</td><td>${esc(r.d.docDate)}</td><td><span class="wrap">${esc(r.d.cred)}</span></td>
+          <td>${dateDMY(r.d.done)}</td><td class="text-right">${qtyFmt(r.p.qty)}</td><td class="text-right" style="color:var(--accent-green);">${qtyFmt(r.gotQ)}</td>
+          <td class="text-right">${r.cxQ > 0 ? qtyFmt(r.cxQ) : '<span class="muted">-</span>'}</td><td class="text-right">${fmt4(r.p.unitCost)}</td><td class="text-right" style="color:var(--accent-green);">${rm(r.recv)}</td></tr>`).join('') + '</tbody></table>', false);
+    }).join('');
+  }
+  return doneLeafHtml(L);
+}
+function doneLeafHtml(L, noCred) {
+  return `<table class="sub-item-table done-table"><thead><tr><th>PO No.</th><th>PO Date</th>${noCred ? '' : '<th>Creditor</th>'}<th>Completed on</th><th class="text-right">Days</th><th class="text-right">PO Value (RM)</th><th class="text-right">Received (RM)</th><th class="text-right">Cancelled (RM)</th></tr></thead><tbody>` +
+    L.slice().sort((a, b) => a.done.localeCompare(b.done) || a.docNo.localeCompare(b.docNo)).map(d => `<tr><td>${poLink(d.docNo, d.loc)}${locTag(d.loc)}</td><td>${esc(d.docDate)}</td>${noCred ? '' : `<td><span class="wrap">${esc(d.cred)}</span></td>`}
       <td>${dateDMY(d.done)}</td><td class="text-right">${daysBetween(d.iso, d.done)}</td><td class="text-right">${rm(d.po)}</td><td class="text-right" style="color:var(--accent-green);">${rm(d.recv)}</td>
       <td class="text-right">${d.cx > 0.005 ? rm(d.cx) : '<span class="muted">-</span>'}</td></tr>`).join('') + '</tbody></table>';
 }
